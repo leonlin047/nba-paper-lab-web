@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class MobileQuoteTests(unittest.TestCase):
     def test_quote_identity_time_and_provider_in_browser_helper(self):
         subprocess.run(['node','-e',"""
-const {quoteSeries}=require('./platform.js');
+const {lineStudy,quoteSeries}=require('./platform.js');
 const a=require('node:assert/strict');
 const game={id:1,home:'GSW',away:'CLE',date:'2027-01-02T00:00Z'};
 const quote={event_id:'1',home:'GS',away:'CLE',date:game.date,home_decimal:2,
@@ -25,6 +25,14 @@ const series=quoteSeries(game,[quote,old,{...quote,away:'NYK'},{...quote,event_i
  {...quote,captured_at_utc:'2027-01-01T18:00Z'}, {...old,provider:'B'},
  {...quote,home_line:null}],Date.parse('2027-01-01T17:00Z'));
 a.deepEqual(series,[old,quote]);
+a.equal(quoteSeries(game,[{...old,provider:'DraftKings'},{...quote,provider:'Draft Kings'}],
+ Date.parse('2027-01-01T17:00Z')).length,2);
+const row={...quote,market_kind:'spread',market:{...quote,home_line:1.5},frozen_at_utc:'2027-01-01T17:00Z',
+ settlement:{actual_margin:-2,observed_at_utc:'2027-01-02T05:00Z'}};
+a.deepEqual(lineStudy([row,row,{...row,event_id:'3',market:{...row.market,home_line:-1.5}},
+ {...row,market_kind:'total'},{...row,event_id:'2',frozen_at_utc:row.date}]),
+ [{size:1.5,n:2,win:1,cover:1,push:0}]);
+a.deepEqual(lineStudy([row,{...row,away:'BOS'}]),[]);
 """],cwd=ROOT,check=True)
 
     @unittest.skipUnless(shutil.which('google-chrome'),'Chrome runner required')

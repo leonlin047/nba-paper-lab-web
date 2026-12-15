@@ -54,6 +54,35 @@
       return {...p,n:recent.length,last:recent[0].date,MIN:average("MIN"),PTS:average("PTS"),REB:average("REB"),AST:average("AST")};
     }).sort((a,b) => (b.PTS ?? -1)-(a.PTS ?? -1));
   }
+  function providerKey(name){
+    return /^draft ?kings$/i.test(name)?"DraftKings":name;
+  }
+  function lineStudy(rows){
+    // One first timestamped line per event, even when all model families have it.
+    const first=new Map(),ambiguous=new Set();
+    for(const r of rows){
+      const tip=Date.parse(r.date),quote=Date.parse(r.market?.captured_at_utc),freeze=Date.parse(r.frozen_at_utc);
+      const id=String(r.event_id||""),line=r.market?.home_line;
+      if(!id||r.market_kind!=="spread"||!r.home||!r.away||!r.market?.provider||
+         !Number.isFinite(line)||!Number.isInteger(line*2)||!(quote<=freeze&&freeze<tip))continue;
+      const item={tip,quote,freeze,line,home:canonical(r.home),away:canonical(r.away),
+                  margin:r.settlement?.actual_margin,observed:Date.parse(r.settlement?.observed_at_utc)};
+      const prior=first.get(id);
+      if(prior&&(prior.home!==item.home||prior.away!==item.away||prior.tip!==tip||
+          (prior.freeze===freeze&&prior.line!==line)||
+          (Number.isFinite(prior.margin)&&Number.isFinite(item.margin)&&prior.margin!==item.margin)))ambiguous.add(id);
+      if(!prior||freeze<prior.freeze)first.set(id,item);
+    }
+    const out=new Map();
+    for(const [id,x] of first){
+      if(ambiguous.has(id)||!x.line||!Number.isInteger(x.margin)||!x.margin||!(x.observed>x.tip))continue;
+      const size=Math.abs(x.line),diff=-Math.sign(x.line)*x.margin;
+      if(!out.has(size))out.set(size,{size,n:0,win:0,cover:0,push:0});
+      const stats=out.get(size);stats.n++;stats.win+=Number(diff>0);
+      stats.cover+=Number(diff>size);stats.push+=Number(diff===size);
+    }
+    return [...out.values()].sort((a,b)=>a.size-b.size);
+  }
   function quoteSeries(game,records,now=Date.now()){
     const candidates=records.filter(r=>String(r.event_id)===String(game.id) &&
       canonical(r.home)===canonical(game.home)&&canonical(r.away)===canonical(game.away)&&
@@ -62,9 +91,9 @@
       [r.home_decimal,r.away_decimal,r.home_line,r.total_line].every(Number.isFinite))
       .sort((a,b)=>Date.parse(a.captured_at_utc)-Date.parse(b.captured_at_utc));
     const provider=candidates.at(-1)?.provider;
-    return candidates.filter(r=>r.provider===provider);
+    return candidates.filter(r=>providerKey(r.provider)===providerKey(provider));
   }
-  if (typeof module !== "undefined") module.exports = {quoteSeries,canonical,numeric,day,validBefore,tally,playerForms,scheduleDate,pregameReport,prospectiveTally,joinMarketRecords};
+  if (typeof module !== "undefined") module.exports = {lineStudy,quoteSeries,canonical,numeric,day,validBefore,tally,playerForms,scheduleDate,pregameReport,prospectiveTally,joinMarketRecords};
   if (typeof document === "undefined") return;
   const $ = id => document.getElementById(id);
   function el(tag, cls, text) { const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n; }
@@ -191,7 +220,7 @@
     more.append(el("p","",`去水主隊過盤 ${pct(last.fair_cover)}　大分 ${pct(last.fair_over)}`),
       el("p","","市場估計僅按兩邊價格換算，整數盤未估走盤率。首筆及末筆為實際擷取紀錄，未確認開盤或收盤。"));
     for(const r of [...series].reverse()){
-      more.append(el("div","observed-tick",`${stamp(r.captured_at_utc)}　主 ${signed(r.home_line)}　總 ${r.total_line}`));
+      more.append(el("div","observed-tick",`${stamp(r.captured_at_utc)}　主 ${signed(r.home_line)}　總 ${r.total_line} ｜ 去水主勝 ${pct(r.fair_home)} · 主盤 ${pct(r.fair_cover)} · 大分 ${pct(r.fair_over)}`));
     }
     box.append(more);
     return box;
@@ -295,7 +324,19 @@
     }
     target.append(developmentPanel(model,d),link("原始首次封存與結算 JSON ↗",`./data/${definition[1]}.json`,"audit-link"));
   }
+  function renderLineStudy(){
+    const box=$("line-study");box.replaceChildren();
+    const rows=lineStudy(state.files["market-pregame-ledger"]?.records||[]);
+    box.append(el("summary","",`盤口研究 · ${rows.reduce((n,x)=>n+x.n,0)} 場首次封存讓分線`),
+      el("p","","全期獨立統計，不套用下方篩選。每場只取最先封存的有效盤線。讓方贏球與過盤分開，走盤不列入過盤率。各組樣本可能很少，非模型成績。"));
+    const table=el("table","context-table"),body=el("tbody");
+    for(const cells of [["讓分","贏球","過盤","過盤率"],...rows.map(r=>[`−${r.size}`,`${r.win}/${r.n}`,`${r.cover}/${r.n-r.push}`,r.n>r.push?pct(r.cover/(r.n-r.push)):"—"])]){
+      const tr=el("tr");for(const cell of cells)tr.append(el("td","",cell));body.append(tr);
+    }
+    table.append(body);box.append(table);
+  }
   function renderResults() {
+    renderLineStudy();
     const target=$("result-list"),metrics=$("result-metrics");target.replaceChildren();metrics.replaceChildren();
     const model=$("result-model").value,date=$("result-day").value,market=$("result-market").value;
     if(model==="apex"){
