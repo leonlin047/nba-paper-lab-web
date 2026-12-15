@@ -89,8 +89,10 @@ jobs:
           node --check team-analytics.js
           node --check audit-dashboard.js
           node --check apex-dashboard.js
+      - name: Append observed pregame quotes separately from forecast ledgers
+        run: python3 scripts/quote_history.py
       - name: Publish verified snapshots from an isolated worktree
-        run: bash scripts/publish_snapshots.sh games.json scoreboard.json research.json playsport_status.json injuries.json reports.json news.json box_factors.json analyst_validation.json season_priors.json core-odds-status.json factor-model-cache.json factor-scorecard.json factor-pregame-ledger.json context-history.json context-injury-history.json context-factors.json context-pregame-ledger.json gbdt-candidate.json gbdt-pregame-ledger.json gbdt-result-history.json model-hub.json elo-forecasts.json elo-pregame-ledger.json ensemble-pregame-ledger.json market-pregame-ledger.json settlement-status.json
+        run: bash scripts/publish_snapshots.sh quote-history.json games.json scoreboard.json research.json playsport_status.json injuries.json reports.json news.json box_factors.json analyst_validation.json season_priors.json core-odds-status.json factor-model-cache.json factor-scorecard.json factor-pregame-ledger.json context-history.json context-injury-history.json context-factors.json context-pregame-ledger.json gbdt-candidate.json gbdt-pregame-ledger.json gbdt-result-history.json model-hub.json elo-forecasts.json elo-pregame-ledger.json ensemble-pregame-ledger.json market-pregame-ledger.json settlement-status.json
       - name: Request Pages deployment after data refresh
         if: success()
         env:

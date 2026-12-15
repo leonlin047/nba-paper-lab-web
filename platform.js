@@ -54,7 +54,17 @@
       return {...p,n:recent.length,last:recent[0].date,MIN:average("MIN"),PTS:average("PTS"),REB:average("REB"),AST:average("AST")};
     }).sort((a,b) => (b.PTS ?? -1)-(a.PTS ?? -1));
   }
-  if (typeof module !== "undefined") module.exports = {canonical,numeric,day,validBefore,tally,playerForms,scheduleDate,pregameReport,prospectiveTally,joinMarketRecords};
+  function quoteSeries(game,records,now=Date.now()){
+    const candidates=records.filter(r=>String(r.event_id)===String(game.id) &&
+      canonical(r.home)===canonical(game.home)&&canonical(r.away)===canonical(game.away)&&
+      Date.parse(r.date)===Date.parse(game.date)&&Date.parse(r.captured_at_utc)<=now&&
+      validBefore(r.captured_at_utc,game.date)&&r.provider&&
+      [r.home_decimal,r.away_decimal,r.home_line,r.total_line].every(Number.isFinite))
+      .sort((a,b)=>Date.parse(a.captured_at_utc)-Date.parse(b.captured_at_utc));
+    const provider=candidates.at(-1)?.provider;
+    return candidates.filter(r=>r.provider===provider);
+  }
+  if (typeof module !== "undefined") module.exports = {quoteSeries,canonical,numeric,day,validBefore,tally,playerForms,scheduleDate,pregameReport,prospectiveTally,joinMarketRecords};
   if (typeof document === "undefined") return;
   const $ = id => document.getElementById(id);
   function el(tag, cls, text) { const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n; }
@@ -155,6 +165,47 @@
     if(over!==null && numeric(total?.line)!==null){const pickOver=under===null?over>=.5:over>=under;cells.push(["大小分",`${pickOver?"大":"小"} ${total.line}`,pct(pickOver?over:under)]);}else {const expected=m.report?.analyst?.projection?.expected_total;cells.push(["大小分",numeric(expected)===null?"盤口未齊":`估 ${fmt(expected)} 分`,"模型估計・待盤口"]);}
     return cells;
   }
+  function observations(g){
+    const records=state.files["quote-history"]?.records||[];
+    const current=(state.files.games?.market_snapshots||[]).map(m=>({
+      ...m,home_decimal:m.moneyline?.home_decimal,away_decimal:m.moneyline?.away_decimal,
+      home_line:m.spread?.home_line,total_line:m.total?.line,fair_home:m.moneyline?.home_no_vig_probability
+    })).filter(m=>!records.some(r=>r.event_id===m.event_id&&r.provider===m.provider&&r.captured_at_utc===m.captured_at_utc));
+    return quoteSeries(g,[...records,...current]);
+  }
+  function quotePanel(g,series){
+    const last=series.at(-1),first=series[0],box=el("section","observed");
+    const ago=Math.floor((Date.now()-Date.parse(last.captured_at_utc))/60000);
+    const historic=g.status!=="pre"||Date.parse(g.date)<=Date.now();
+    const heading=el("div","observed-head");
+    heading.append(el("strong","",historic?"賽前紀錄":"市場快照"),el("span","",last.provider));
+    box.append(heading);
+    for(const [label,ml,line] of [[g.away,last.away_decimal,-last.home_line],[g.home,last.home_decimal,last.home_line]]){
+      const row=el("div","observed-row");
+      row.append(el("span","",team(label)),el("span","",`獨贏 ${ml.toFixed(3)}`),el("b","",`盤 ${signed(line)}`));box.append(row);
+    }
+    box.append(el("div","observed-note",`總分線 ${last.total_line}　·　去水主勝 ${pct(last.fair_home)}`));
+    box.append(el("div","observed-date"+(!historic&&ago>60?" overdue":""),`${stamp(last.captured_at_utc)} 台北${historic?" · 封存觀測":ago>60?" · 已逾 1 小時，請留意時效":" · 擷取時報價"}`));
+    const more=el("details","observed-more");
+    more.append(el("summary","",series.length===1?"目前 1 筆 · 檢視市場機率":`${series.length} 筆觀測 · 主盤變化 ${signed(last.home_line-first.home_line)}　總分 ${signed(last.total_line-first.total_line)}`));
+    more.append(el("p","",`去水主隊過盤 ${pct(last.fair_cover)}　大分 ${pct(last.fair_over)}`),
+      el("p","","市場估計僅按兩邊價格換算，整數盤未估走盤率。首筆及末筆為實際擷取紀錄，未確認開盤或收盤。"));
+    for(const r of [...series].reverse()){
+      more.append(el("div","observed-tick",`${stamp(r.captured_at_utc)}　主 ${signed(r.home_line)}　總 ${r.total_line}`));
+    }
+    box.append(more);
+    return box;
+  }
+  const privateURL="https://github.com/leonlin047/nba-paper-lab/blob/research-snapshots/APEX.md";
+  function apexSummary(box){
+    const snap=state.files["integration-status"],apex=snap?.models?.apex;
+    box.replaceChildren();
+    const note=el("section","apex-note");
+    note.append(el("strong","",`APEX 研究組　·　${apex?.evaluated??"—"} 場可評估獨贏`),
+      el("p","",`彙總核對於 ${stamp(snap?.as_of_utc)}（台北）${Date.now()-Date.parse(snap?.as_of_utc)>86400000?"，已逾 24 小時":""}。同步盤口另計。最新逐場預測、信心分組和三項結算請見私人報告。`),
+      link("開啟最新私人報告 ↗",privateURL,"audit-link"));
+    box.append(note);
+  }
   function renderGames() {
     const target=$("game-list");target.replaceChildren();
     const games=(state.files.games?.games||[]).filter(g=>day(g.date)===state.date).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
@@ -162,9 +213,12 @@
     $("schedule-title").textContent=state.date===tomorrow?"明日預測":state.date===today?"今日賽事":`${state.date.slice(5).replace("-"," / ")} 賽事預測`;
     $("selected-date-context").textContent=`${state.date} · 台北時間 UTC+8 · ${games.length} 場${state.date===tomorrow?"，各場附中文賽前報告":""}`;
     $("go-tomorrow").setAttribute("aria-pressed",String(state.date===tomorrow));
-    $("model-context").textContent=state.model==="ensemble"?"融合候選整合Elo共同基準、整數因子及CPU樹模型，校準與選權重使用不同時段；未被選用的組件可為零權重。APEX及增量模型仍待有效資料，Elo維持主模型。":state.model==="gbdt"?"CPU 樹模型候選：以 Elo 為基準學習修正，勝負、分差、總分各自訓練及校準。保留全部估計，另標示預先設定的勝負精選；真正發布後的成績獨立累積，尚未取代 Elo。":state.model==="factor"?"計分實驗已跑歷史實測。分數以主隊／大分為正；每場重新計算，未知項目另列。改善幅度很小且信賴區間包含零，尚未取代 Elo。":state.model==="elo"?"Elo 勝率與比分推估供研究參考；讓分、大小分機率尚未完成盤口校準。無盤口時只列模型淨勝／總分估計，不捏造過盤方向。":state.model==="apex"?"APEX v2.1 已整合至私人研究流程，尚無獲准公開的真實賽前預測；目前不顯示候補模型的模擬數字。":"APEX私有融合仍待有效樣本；公開融合候選使用已具備輸出的CPU模型。";
-    const quoted=games.filter(g=>{const m=state.files.reports?.reports?.find(r=>String(r.event_id)===String(g.id));return numeric(m?.markets?.spread?.home_line)!==null&&numeric(m?.markets?.total?.line)!==null;}).length;
-    $("market-availability").textContent=`本日 ${games.length} 場 · ${quoted} 場已取得讓分與總分線 · ${games.length-quoted} 場待來源報價。模型估計與實際盤口分開顯示。`;
+    $("model-context").textContent=state.model==="ensemble"?"融合候選整合Elo共同基準、整數因子及CPU樹模型，校準與選權重使用不同時段；未被選用的組件可為零權重。APEX 及增量模型另作私人驗證，Elo維持主模型。":state.model==="gbdt"?"CPU 樹模型候選：以 Elo 為基準學習修正，勝負、分差、總分各自訓練及校準。保留全部估計，另標示預先設定的勝負精選；真正發布後的成績獨立累積，尚未取代 Elo。":state.model==="factor"?"計分實驗已跑歷史實測。分數以主隊／大分為正；每場重新計算，未知項目另列。改善幅度很小且信賴區間包含零，尚未取代 Elo。":state.model==="elo"?"Elo 勝率與比分推估供研究參考；讓分、大小分機率尚未完成盤口校準。無盤口時只列模型淨勝／總分估計，不捏造過盤方向。":state.model==="apex"?"APEX v2.1 已整合至私人研究流程，尚無獲准公開的真實賽前預測；目前不顯示候補模型的模擬數字。":"APEX私有融合仍待有效樣本；公開融合候選使用已具備輸出的CPU模型。";
+    const summary=$("apex-summary");summary.hidden=state.model!=="apex";
+    if(!summary.hidden)apexSummary(summary);
+    const byGame=new Map(games.map(g=>[g,observations(g)]));
+    const quoted=games.filter(g=>byGame.get(g).length).length;
+    $("market-availability").textContent=`本日 ${games.length} 場 · ${quoted} 場有獨贏、讓分與總分觀測 · ${games.length-quoted} 場資料未齊。市場快照與模型預測時間分開記錄。`;
     if(!games.length)empty(target,"這一天沒有可用賽程","可切換其他日期；缺少資料不代表當天一定沒有比賽。");
     for(const g of games) {
       const card=el("article","game-card"),top=el("div","game-top");
@@ -177,7 +231,9 @@
         if(i===0){const score=el("div",g.status==="pre"?"vs":"match-score",g.status==="pre"?"VS":`${g.away_score ?? "—"} : ${g.home_score ?? "—"}`);if(g.status!=="pre")score.append(el("small","",g.status==="post"?"FINAL":"LIVE"));match.append(score);}
       }
       card.append(top,match);
+      if(byGame.get(g).length)card.append(quotePanel(g,byGame.get(g)));
       const cells=predictionCells(g);
+      if(cells)card.append(el("div","model-caption",`${state.model.toUpperCase()} · 原預測盤線，以報告產生時為準`));
       if(cells){const grid=el("div","market-grid");for(const [label,pick,p] of cells){const c=el("div","market-cell");c.append(el("span","",label),el("strong","",pick),el("em","",p));grid.append(c);}card.append(grid);}
       else card.append(el("div","model-unavailable",g.status==="post"?"賽事已結束 · 當時預測請至「預測成績」查核封存紀錄。":g.status==="in"?"比賽進行中 · 不新增賽前預測。":state.model==="elo"?"尚無符合時序的公開預測。":"此模型尚無可公開的賽前預測。"));
       const report=marketsFor(g)?.report,brief=pregameReport(g,report,state.model);
@@ -242,6 +298,11 @@
   function renderResults() {
     const target=$("result-list"),metrics=$("result-metrics");target.replaceChildren();metrics.replaceChildren();
     const model=$("result-model").value,date=$("result-day").value,market=$("result-market").value;
+    if(model==="apex"){
+      $("result-day").disabled=true;$("result-market").disabled=true;
+      $("audit-scope").textContent="APEX 公開頁只列全期彙總，私人報告會在資料收集後更新。";
+      $("result-count").textContent="需 GitHub 權限";apexSummary(target);return;
+    }
     const hasElo=(state.files["elo-pregame-ledger"]?.records||[]).some(r=>date==="all"||day(r.date)===date);const experimental=["factor","gbdt","ensemble"].includes(model)||(model==="elo"&&hasElo);$("result-day").disabled=false;$("result-market").disabled=false;
     $("audit-scope").textContent=experimental?"勝負依首次發布；讓分、大小分各自在首次取得有效盤口時封存，時間分開標示。缺盤口不回填，待賽不計入分母，走盤另列。歷史回測在下方另行展開。":"Elo 為既有公開封存核對；讓分與大小分的盤口來源未驗證，只作研究方向核對。";
     if(experimental){renderProspectiveResults(target,metrics,model,date,market);return;}
@@ -305,7 +366,7 @@
     const v=d.historical_validation,c=v.metrics.candidate,b=v.metrics.calibrated_baseline;target.append(el("p","",`LightGBM CPU，獨贏、分差、總分分開學習，使用分離時段校準。歷史開發 ${v.test_n} 場，獨贏 ${c.moneyline.correct}/${v.test_n}，同條件校準基準 ${b.moneyline.correct}/${v.test_n}。獨贏改善區間跨零，維持候選狀態。`),el("p","",`真正賽前已首次封存 ${state.files["settlement-status"]?.models.gbdt.frozen??d.prospective.frozen} 場，已結算 ${state.files["settlement-status"]?.models.gbdt.settled??d.prospective.settled} 場。模型每週有新賽果才重訓；同週沿用快取，本次舊樣本重訓 ${d.cache.old_rows_refit} 場。程式或既有資料更正會重新驗證。無需 GPU，分析不逐場呼叫語言模型。`),el("p","","陣容與技術觀測仍未學得跨季權重；歷史盤口特徵也未加入。每場保留預測時間、版本與當時可用市場機率，尚不自動取代 Elo。"),link("方法、實測與限制 ↗","https://github.com/leonlin047/nba-paper-lab-web/blob/main/docs/CPU_CANDIDATE_RELEASE.md","audit-link"),el("p","source-line",`${d.model_version} · ${stamp(d.generated_at_utc)}（台北）`));}
   function renderHubOverview(){const target=$("model-hub-overview"),d=state.files["model-hub"],status=state.files["settlement-status"];target.replaceChildren();target.append(el("h3","","模型整合中心 · 分階段啟用"));if(!d){target.append(el("p","","整合資料尚待首次驗證排程。"));return;}
     target.append(el("p","","已統一Elo、整數因子與CPU樹模型的賽事身分、校準、分項權重與前瞻結算。三者共用部分資料，無獨立投票假設；不具備有效輸出的模型不以假數值補入。"));
-    for(const item of d.registry.models)target.append(el("p","",`${item.name}：${item.participates?"已接入融合候選流程":item.id==="apex"?`有效預測 ${item.eligible_games??"未知"} 場，待驗證`:`已學習 ${item.trained_pairs??"未知"}/100 場，待啟用`}`));
+    for(const item of d.registry.models)target.append(el("p","",`${item.name}：${item.participates?"已接入融合候選流程":item.id==="apex"?`有效預測 ${item.eligible_games??"未知"} 場，私人研究`:`已學習 ${item.trained_pairs??"未知"} 場，私人研究`}`));
     target.append(el("p","",`私人進度為 ${stamp(d.registry.private_status_as_of_utc)}（台北）的人工核對彙總，非私人資料即時同步${d.registry.private_status_age_hours>24?"；已超過24小時":""}。`),el("p","",`融合前瞻：${status?.models.ensemble.frozen??0} 場首次發布，${status?.models.ensemble.settled??0} 場已結算。未自動取代Elo；本次融合參數${d.cache_reused?"沿用快取":"已重建"}。`),link("完整整合與驗證方式 ↗","https://github.com/leonlin047/nba-paper-lab-web/blob/main/docs/MODEL_HUB_RELEASE.md","audit-link"));}
   function renderPlatform() {
     renderCandidateOverview();renderHubOverview();
@@ -313,17 +374,26 @@
     const ctx=state.files["context-factors"],ctxPanel=$("context-overview");ctxPanel.replaceChildren();ctxPanel.append(el("h3","","陣容與技術對位 · 觀測已接入，預測權重尚未啟用"));if(ctx){ctxPanel.append(el("p","",`已增量保存 ${ctx.ingestion.cached_events} 場球員與技術細節，${ctx.coverage.technical_matchups}/${ctx.coverage.future_games} 場未來對戰具有雙方各至少3場技術樣本。傷停快照按內容去重，共 ${ctx.coverage.distinct_injury_snapshots} 個不同版本。`),el("p","",`近期角色缺陣、上場負荷、投籃／失誤／籃板對位、節奏與三分依賴已產生逐場觀測。${ctx.prospective.frozen} 場觀測已在開賽前1至24小時首次封存，${ctx.prospective.settled} 場附上賽果；這些不是新模型命中率。`),el("p","","目前沒有跨季歷史傷停與陣容資料可擬合、外測，所以所有新增權重保持0。替補能力與官方先發仍未知；不會憑球星名氣自行扣分。"),link("陣容觀測實作與限制 ↗","https://github.com/leonlin047/nba-paper-lab-web/blob/main/docs/LINEUP_CONTEXT_RELEASE.md","audit-link"));}else ctxPanel.append(el("p","","陣容觀測暫時無法讀取。"));
     const s=state.files["integration-status"],target=$("model-status");target.replaceChildren();if(!s){empty(target,"狀態暫時無法讀取","未以過期模型狀態代替最新紀錄。");return;}
     const ready=state.files["model-hub"]?.registry;
-    const defs=ready?ready.models.map(m=>[m.name,m.participates?"可用CPU研究組件":"待啟用",m.participates?"已納入統一校準與候選融合流程；各目標權重可以為零，Elo仍為主模型。":m.id==="apex"?`可核對有效預測 ${m.eligible_games??"未知"} 場，尚未具備加入融合的證據。`:`已學習 ${m.trained_pairs??"未知"}/${m.minimum} 場；未達門檻，不發布模擬預測。`]):[["模型狀態待同步","尚無最新整合資料","請重新整理後查閱。"]];
+    const defs=ready?ready.models.map(m=>[m.name,m.participates?"可用CPU研究組件":"私人研究",m.participates?"已納入統一校準與候選融合流程；各目標權重可以為零，Elo仍為主模型。":m.id==="apex"?`可核對有效預測 ${m.eligible_games??"未知"} 場，尚未具備加入融合的證據。`:`已學習 ${m.trained_pairs??"未知"} 場，獨立驗證中，未加入公開融合。`]):[["模型狀態待同步","尚無最新整合資料","請重新整理後查閱。"]];
     for(const [name,label,text]of defs){const n=el("div","model-card");n.append(el("span","model-label",label),el("h3","",name),el("p","",text));target.append(n);}
-    const panel=$("integration-summary");panel.replaceChildren();const stats=el("div","compact-stats");for(const [v,label]of [[s.factors.player_rows,"球員單場觀測"],[s.factors.injury_rows,"官方傷停／涵蓋紀錄"],[s.factors.form_groups,"球員與球隊近況群組"]]){const n=el("div");n.append(el("strong","",v.toLocaleString()),el("span","",label));stats.append(n);}panel.append(stats,el("p","","上述數量是私人資料收集的彙總，不等於公開頁面上的球員數。新球員因子已接入收集層，尚未加入模型權重；公開球員頁使用現有公開 box score。"),el("p","","已啟用增量學習與未變資料的評估快取；舊證據仍做必要完整性檢查，避免重複學習同一場比賽。數值流程使用 CPU，無需你的手機或電腦持續開機，也不逐筆呼叫付費語言模型。既有託管平台用量仍受其免費額度限制。"));
-    const more=link("私人完整核對報告（需 GitHub 權限） ↗",s.private_report_url,"audit-link");panel.append(more,el("p","source-line",`目前報告下載檔預計 ${s.private_report_expires} 到期；這是具期限的私人報告入口，公開站不提供會員登入。`));
+    const panel=$("integration-summary");panel.replaceChildren();const stats=el("div","compact-stats");for(const [v,label]of [[s.factors.player_rows,"球員單場觀測"],[s.factors.injury_rows,"官方傷停／涵蓋紀錄"],[s.factors.form_groups,"球員與球隊近況群組"]]){const n=el("div");n.append(el("strong","",v.toLocaleString()),el("span","",label));stats.append(n);}panel.append(stats,el("p","","前兩項為個別來源最近成功批次的筆數，不等於公開頁面上的球員數。新球員因子已接入收集層，尚未加入模型權重；公開球員頁使用現有公開 box score。"),el("p","","已啟用增量學習與未變資料的評估快取；舊證據仍做必要完整性檢查，避免重複學習同一場比賽。數值流程使用 CPU，無需你的手機或電腦持續開機，也不逐筆呼叫付費語言模型。既有託管平台用量仍受其免費額度限制。"));
+    const more=link("最新私人報告（需 GitHub 權限） ↗",privateURL,"audit-link");panel.append(more,el("p","source-line",`私人報告隨後台收集流程更新，公開彙總另標核對時間。`));
     const stale=Date.now()-Date.parse(s.as_of_utc)>86400000;$("platform-asof").textContent=`模型／整合彙總 ${stamp(s.as_of_utc)}（台北） · 人工確認快照，非私人資料即時同步${stale?" · 已超過 24 小時，需重新核對":""}`;$("platform-asof").classList.toggle("stale",stale);
   }
   async function init() {
     $("today-label").textContent=today.replaceAll("-"," / ");
-    const names=["games","research","reports","pregame-audit","injuries","integration-status","factor-scorecard","factor-pregame-ledger","context-factors","gbdt-candidate","gbdt-pregame-ledger","model-hub","ensemble-pregame-ledger","elo-forecasts","elo-pregame-ledger","market-pregame-ledger","settlement-status"];
+    const names=["games","quote-history","research","reports","pregame-audit","injuries","integration-status","factor-scorecard","factor-pregame-ledger","context-factors","gbdt-candidate","gbdt-pregame-ledger","model-hub","ensemble-pregame-ledger","elo-forecasts","elo-pregame-ledger","market-pregame-ledger","settlement-status"];
     const outcomes=await Promise.allSettled(names.map(async name=>{const r=await fetch(`./data/${name}.json`,{cache:"no-store"});if(!r.ok)throw new Error(String(r.status));return r.json();}));
     outcomes.forEach((r,i)=>{if(r.status==="fulfilled")state.files[names[i]]=r.value;else state.failed.push(names[i]);});
+    const registry=state.files["model-hub"]?.registry,snap=state.files["integration-status"];
+    if(registry&&snap&&Date.parse(snap.as_of_utc)>=Date.parse(registry.private_status_as_of_utc)){
+      registry.private_status_as_of_utc=snap.as_of_utc;
+      for(const m of registry.models){
+        if(m.id==="apex")m.eligible_games=snap.models.apex.evaluated;
+        if(m.id==="online")m.trained_pairs=snap.models.online.trained;
+      }
+    }
+    if(registry)registry.private_status_age_hours=(Date.now()-Date.parse(registry.private_status_as_of_utc))/3600000;
     state.date=scheduleDate(state.files.games?.games||[],Date.now(),new URLSearchParams(location.search).get("date")||"");
     state.players=playerForms(state.files.games?.games||[],state.files.games?.details||[]);
     $("load-status").textContent=state.failed.length?`部分資料暫時無法讀取：${state.failed.join("、")}。可重新整理重試。`:"";$("load-status").classList.toggle("error",!!state.failed.length);
