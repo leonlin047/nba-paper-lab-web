@@ -89,6 +89,10 @@ def registry(private,now):
     stamp=private.get('as_of_utc');age=(now-c.when(stamp)).total_seconds()/3600 if c.when(stamp)else None
     entries=[{'id':k,'name':name,'state':'available_cpu_research','participates':True}for k,name in [('elo','Elo共同比分基準'),('factor','整數因子'),('gbdt','CPU樹模型')]]
     entries += [{'id':'apex','name':'APEX v2.1','state':'waiting_valid_forecasts','participates':False,'eligible_games':private.get('apex_eligible_games'),'minimum':100}, {'id':'online','name':'增量模型','state':'waiting_training_threshold','participates':False,'trained_pairs':private.get('online_trained_pairs'),'minimum':100}]
+    for item in entries:
+        count = item.get('eligible_games',item.get('trained_pairs'))
+        if isinstance(count,int) and count >= item.get('minimum',100):
+            item['state']='private_research_only'
     return {'models':entries,'private_status_as_of_utc':stamp,'private_status_age_hours':age,'private_status_manual_snapshot':True,'all_models_weighted':False,'independent_votes':False,'automatic_promotion':False}
 
 def run(root,cache_dir,now=None):

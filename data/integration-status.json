@@ -1,18 +1,17 @@
 {
   "schema_version": 1,
-  "as_of_utc": "2026-10-27T14:20:39.310133+00:00",
+  "as_of_utc": "2026-12-15T11:39:56.461785+00:00",
   "update_method": "manual_sanitized_snapshot",
-  "private_report_url": "https://github.com/leonlin047/nba-paper-lab/actions/runs/40520238992",
-  "private_report_expires": "2026-11-03",
+  "private_report_url": "https://github.com/leonlin047/nba-paper-lab/blob/research-snapshots/APEX.md",
   "models": {
     "elo": {
       "status": "active_research",
-      "frozen": 45,
-      "labeled": 9
+      "frozen": 372,
+      "labeled": 335
     },
     "apex": {
-      "status": "insufficient_data",
-      "evaluated": 0,
+      "status": "evaluated_research_only",
+      "evaluated": 267,
       "minimum": 100
     },
     "ensemble": {
@@ -21,22 +20,23 @@
       "automatic_promotion": false
     },
     "online": {
-      "status": "insufficient_data",
-      "trained": 9,
+      "status": "shadow_ready",
+      "trained": 335,
       "minimum": 100,
       "old_pairs_retrained": 0,
       "public_forecasts": 0
     }
   },
   "factors": {
-    "player_rows": 1442,
-    "injury_rows": 53,
-    "form_groups": 412,
+    "player_rows": 9727,
+    "injury_rows": 44,
+    "form_groups": 503,
     "training_integration": "sidecar_only_pending_schema_and_rights_review",
-    "commercial_rights": "not_cleared"
+    "commercial_rights": "not_cleared",
+    "counts_scope": "latest successful source batches, not all historical rows"
   },
   "collection": {
-    "archived_final_games": 52,
+    "archived_final_games": 381,
     "incremental_training": true,
     "unchanged_evaluation_cache": true,
     "paid_llm_calls": false,

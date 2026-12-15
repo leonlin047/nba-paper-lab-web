@@ -7,9 +7,9 @@
   <meta name="description" content="墨場 COURT NOIR NBA 賽事研究平台。查看賽程、勝負與讓分大小分研究、封存預測成績、球隊及球員資料。">
   <link rel="icon" type="image/svg+xml" href="./assets/court-noir-mark.svg">
   <title>墨場 COURT NOIR｜NBA 賽事研究平台</title>
-  <link rel="stylesheet" href="./platform.css?v=20261102-hub1">
+  <link rel="stylesheet" href="./platform.css?v=20261215-observed1">
   <script src="./localization.js" defer></script>
-  <script src="./platform.js?v=20261102-hub1" defer></script>
+  <script src="./platform.js?v=20261215-observed1" defer></script>
 </head>
 <body>
 <section id="brand-intro" class="brand-intro cinematic-intro" role="dialog" aria-modal="true" aria-labelledby="intro-title" hidden>
@@ -42,6 +42,7 @@
     <p id="selected-date-context" class="context-note"></p>
     <div id="schedule-dates" class="date-strip" aria-label="選擇比賽日期"></div>
     <div class="filter-bar"><div id="forecast-models" class="segmented" aria-label="預測模型"><button data-model="elo" aria-pressed="true">Elo</button><button data-model="apex" aria-pressed="false">APEX</button><button data-model="ensemble" aria-pressed="false">融合候選</button><button data-model="factor" aria-pressed="false">因子＋陣容</button><button data-model="gbdt" aria-pressed="false">CPU 樹模型</button></div><span id="game-count" class="quiet"></span></div>
+    <div id="apex-summary" hidden></div>
     <div id="market-availability" class="market-availability" role="status"></div>
     <p class="context-note" id="model-context">Elo 勝率與比分推估供研究參考；讓分、大小分機率尚未完成盤口校準。</p>
     <div id="game-list" class="game-grid" aria-live="polite"></div>
